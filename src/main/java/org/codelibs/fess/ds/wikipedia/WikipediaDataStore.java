@@ -181,7 +181,7 @@ public class WikipediaDataStore extends AbstractDataStore {
                     callback.store(paramMap, dataMap);
                     crawlerStatsHelper.record(statsKey, StatsAction.FINISHED);
                 } catch (final CrawlingAccessException e) {
-                    logger.warn("Crawling Access Exception at : {}", dataMap, e);
+                    logger.warn("Crawling Access Exception at : {}", document.getId(), e);
 
                     Throwable target = e;
                     if (target instanceof final MultipleCrawlingAccessException ex) {
@@ -207,7 +207,7 @@ public class WikipediaDataStore extends AbstractDataStore {
                     failureUrlService.store(dataConfig, errorName, document.getId(), target);
                     crawlerStatsHelper.record(statsKey, StatsAction.ACCESS_EXCEPTION);
                 } catch (final Throwable t) {
-                    logger.warn("Crawling Access Exception at : {}", dataMap, t);
+                    logger.warn("Crawling Access Exception at : {}", document.getId(), t);
                     final FailureUrlService failureUrlService = ComponentUtil.getComponent(FailureUrlService.class);
                     failureUrlService.store(dataConfig, t.getClass().getCanonicalName(), document.getId(), t);
 

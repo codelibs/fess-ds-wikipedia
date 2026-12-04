@@ -30,6 +30,23 @@ import org.codelibs.fess.ds.wikipedia.support.DumpFetcher;
 import org.codelibs.fess.ds.wikipedia.support.DumpSource;
 import org.codelibs.fess.ds.wikipedia.support.WikiDocument;
 import org.codelibs.fess.ds.wikipedia.support.XmlDumpSource;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
+import org.codelibs.fess.crawler.exception.CrawlingAccessException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.codelibs.fess.app.service.FailureUrlService;
+import org.codelibs.fess.ds.callback.IndexUpdateCallback;
+import org.codelibs.fess.helper.CrawlerStatsHelper;
+import org.codelibs.fess.helper.SystemHelper;
+import org.codelibs.fess.opensearch.config.exentity.CrawlingConfig;
+import org.codelibs.fess.opensearch.config.exentity.DataConfig;
+import org.codelibs.fess.opensearch.config.exentity.FailureUrl;
 
 /**
  * Test class for WikipediaDataStore.
@@ -595,4 +612,98 @@ public class WikipediaDataStoreTest extends UnitDsTestCase {
         final DumpSource source = dataStore.createDumpSource(params, fixtureLocation("wiki-single.xml.bz2"), fetcher, 100);
         assertTrue("expected a CirrusIndexDumpSource but was " + source.getClass(), source instanceof CirrusIndexDumpSource);
     }
+
+    @Test
+    public void test_storeData_logsTheIdOfAFailedPageAndNoneOfItsValues() {
+        ComponentUtil.register(new SystemHelper(), "systemHelper");
+        final CrawlerStatsHelper crawlerStatsHelper = new CrawlerStatsHelper();
+        crawlerStatsHelper.init();
+        ComponentUtil.register(crawlerStatsHelper, "crawlerStatsHelper");
+        final List<String> failureUrls = new ArrayList<>();
+        ComponentUtil.register(new FailureUrlService() {
+            @Override
+            public FailureUrl store(final CrawlingConfig crawlingConfig, final String errorName, final String url, final Throwable e) {
+                failureUrls.add(url);
+                return null;
+            }
+        }, FailureUrlService.class.getCanonicalName());
+        final WikiDocument document = new WikiDocument();
+        document.setId("4242");
+        document.setTitle("Title");
+        document.setContent("SECRET-MARKER");
+        final WikipediaDataStore store = new WikipediaDataStore() {
+            @Override
+            protected DumpSource createDumpSource(final DataStoreParams paramMap, final String dumpLocation, final DumpFetcher fetcher,
+                    final int totalEntitySizeLimit) {
+                return consumer -> consumer.accept(document);
+            }
+        };
+
+        for (final RuntimeException failure : new RuntimeException[] { new IllegalStateException("rejected"),
+                new CrawlingAccessException("not accessible") }) {
+            failureUrls.clear();
+            final IndexUpdateCallback callback = new IndexUpdateCallback() {
+                @Override
+                public void store(final DataStoreParams paramMap, final Map<String, Object> dataMap) {
+                    throw failure;
+                }
+
+                @Override
+                public long getDocumentSize() {
+                    return 0L;
+                }
+
+                @Override
+                public long getExecuteTime() {
+                    return 0L;
+                }
+
+                @Override
+                public void commit() {
+                    // nothing to do
+                }
+            };
+            final DataStoreParams params = new DataStoreParams();
+            params.put("url", "wiki.xml");
+            params.put("user_agent", "TestAgent/1.0");
+            final Map<String, String> scriptMap = new HashMap<>();
+            scriptMap.put("content", "content");
+
+            final List<LogEvent> warnings =
+                    captureWarnings(() -> store.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>()));
+
+            assertEquals(List.of("4242"), failureUrls);
+            assertEquals(1, warnings.size());
+            assertEquals("Crawling Access Exception at : 4242", warnings.get(0).getMessage().getFormattedMessage());
+            assertTrue(warnings.get(0).getThrown() == failure);
+        }
+    }
+
+    /** Runs the action and returns the events of WARN or above that the data store logged meanwhile. */
+    private List<LogEvent> captureWarnings(final Runnable action) {
+        final List<LogEvent> events = new ArrayList<>();
+        final AbstractAppender appender = new AbstractAppender("warnCapture", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(final LogEvent event) {
+                if (event.getLevel().isMoreSpecificThan(Level.WARN)) {
+                    events.add(event.toImmutable());
+                }
+            }
+        };
+        appender.start();
+        final org.apache.logging.log4j.core.Logger coreLogger =
+                (org.apache.logging.log4j.core.Logger) LogManager.getLogger(WikipediaDataStore.class);
+        final Level originalLevel = coreLogger.getLevel();
+        coreLogger.addAppender(appender);
+        coreLogger.setLevel(Level.WARN);
+        try {
+            action.run();
+        } finally {
+            coreLogger.setLevel(originalLevel);
+            coreLogger.removeAppender(appender);
+            appender.stop();
+        }
+        return events;
+    }
+
 }
