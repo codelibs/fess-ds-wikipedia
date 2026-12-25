@@ -1,0 +1,8 @@
+url="https://" + host + "/wiki/" + encodedTitle
+host=host
+site=host
+title=title
+content=content
+digest=digest
+last_modified=timestamp
+timestamp=timestamp
