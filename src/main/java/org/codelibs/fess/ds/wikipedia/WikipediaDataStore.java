@@ -134,6 +134,10 @@ public class WikipediaDataStore extends AbstractDataStore {
         }
         try {
             dumpSource.forEach(document -> {
+                if (!alive) {
+                    logger.info("Wikipedia crawler is stopped.");
+                    throw new ParserStoppedException(document.getId());
+                }
                 final StatsKeyObject statsKey = new StatsKeyObject(dataConfig.getId() + "#" + document.getId());
                 paramMap.put(Constants.CRAWLER_STATS_KEY, statsKey);
                 final Map<String, Object> dataMap = new HashMap<>(defaultDataMap);
