@@ -679,6 +679,64 @@ public class WikipediaDataStoreTest extends UnitDsTestCase {
         }
     }
 
+    @Test
+    public void test_storeData_stopEndsTheDump() {
+        ComponentUtil.register(new SystemHelper(), "systemHelper");
+        final CrawlerStatsHelper crawlerStatsHelper = new CrawlerStatsHelper();
+        crawlerStatsHelper.init();
+        ComponentUtil.register(crawlerStatsHelper, "crawlerStatsHelper");
+        final List<String> readIds = new ArrayList<>();
+        final List<Object> storedTitles = new ArrayList<>();
+        final WikipediaDataStore store = new WikipediaDataStore() {
+            @Override
+            protected DumpSource createDumpSource(final DataStoreParams paramMap, final String dumpLocation, final DumpFetcher fetcher,
+                    final int totalEntitySizeLimit) {
+                return consumer -> {
+                    for (final String id : new String[] { "1", "2", "3" }) {
+                        final WikiDocument document = new WikiDocument();
+                        document.setId(id);
+                        document.setTitle("Title" + id);
+                        document.setContent("body");
+                        readIds.add(id);
+                        consumer.accept(document);
+                    }
+                };
+            }
+        };
+        final IndexUpdateCallback callback = new IndexUpdateCallback() {
+            @Override
+            public void store(final DataStoreParams paramMap, final Map<String, Object> dataMap) {
+                storedTitles.add(dataMap.get("title"));
+                store.stop();
+            }
+
+            @Override
+            public long getDocumentSize() {
+                return 0L;
+            }
+
+            @Override
+            public long getExecuteTime() {
+                return 0L;
+            }
+
+            @Override
+            public void commit() {
+                // nothing to do
+            }
+        };
+        final DataStoreParams params = new DataStoreParams();
+        params.put("url", "wiki.xml");
+        params.put("user_agent", "TestAgent/1.0");
+        final Map<String, String> scriptMap = new HashMap<>();
+        scriptMap.put("title", "title");
+
+        store.storeData(new DataConfig(), callback, params, scriptMap, new HashMap<>());
+
+        assertEquals(List.of("Title1"), storedTitles);
+        assertEquals("the dump is not read further", List.of("1", "2"), readIds);
+    }
+
     /** Runs the action and returns the events of WARN or above that the data store logged meanwhile. */
     private List<LogEvent> captureWarnings(final Runnable action) {
         final List<LogEvent> events = new ArrayList<>();
